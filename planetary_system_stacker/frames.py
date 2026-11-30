@@ -25,6 +25,7 @@ from math import ceil
 from os import path, remove, listdir, stat
 from os.path import splitext
 from pathlib import Path
+from threading import RLock
 from time import time
 
 from PyQt6 import QtCore
@@ -1049,6 +1050,25 @@ class Calibration(QtCore.QObject):
                 0., self.high_value).astype(self.dtype)
 
 
+def synchronized(method):
+    """
+    Serialize calls to a frame access method across threads.
+
+    The GUI thread and the workflow thread can both ask for frames at the same time, and they
+    share one video reader and one set of caches. Two threads in the decoder at once aborts the
+    process, so the accessors below take a lock. It is uncontended in the normal case.
+
+    :param method: Frame access method to be wrapped.
+    :return: The wrapped method.
+    """
+
+    def wrapper(self, *args, **kwargs):
+        with self.access_lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
+
 class Frames(object):
     """
         This object stores the image data of all frames. Four versions of the original frames are
@@ -1111,6 +1131,10 @@ class Frames(object):
         self.bayer_pattern = None
         self.bayer_option_selected = bayer_option_selected
         self.shift_pixels = None
+
+        # Guards the reader and the frame caches against concurrent access. Re-entrant because
+        # the accessors call each other.
+        self.access_lock = RLock()
 
         self.buffer_original = None
         self.buffer_monochrome = None
@@ -1314,6 +1338,7 @@ class Frames(object):
         # Return the total buffer space required.
         return (buffer_for_all_images + buffer_additional_workspace) / 1e9
 
+    @synchronized
     def frames(self, index):
         """
         Read or look up the original frame object with a given index.
@@ -1383,6 +1408,7 @@ class Frames(object):
 
             return frame
 
+    @synchronized
     def frames_mono(self, index):
         """
         Look up or compute the monochrome version of the frame object with a given index.
@@ -1467,6 +1493,7 @@ class Frames(object):
 
             return frame_mono
 
+    @synchronized
     def frames_mono_blurred(self, index):
         """
         Look up a Gaussian-blurred frame object with a given index.
@@ -1521,6 +1548,7 @@ class Frames(object):
 
             return frame_monochrome_blurred
 
+    @synchronized
     def frames_mono_blurred_laplacian(self, index):
         """
         Look up a Laplacian-of-Gaussian of a frame object with a given index.
@@ -1571,6 +1599,7 @@ class Frames(object):
 
             return frame_monochrome_laplacian
 
+    @synchronized
     def average_brightness(self, index):
         """
         Look up the average brightness of a frame with given index.
